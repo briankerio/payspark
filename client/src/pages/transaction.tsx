@@ -78,7 +78,7 @@ const ViewTransactions = () => {
 
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Transactions');
-    XLSX.writeFile(workbook, 'poolpay-report.xlsx');
+    XLSX.writeFile(workbook, 'payspark-report.xlsx');
 
     Swal.fire({
       icon: 'success',
@@ -116,7 +116,7 @@ const ViewTransactions = () => {
     const pageHeight = doc.internal.pageSize.getHeight();
 
     doc.setFontSize(16);
-    doc.text('Latest Pool Pay Report', 14, 20);
+    doc.text('Latest PaySpark Report', 14, 20);
     doc.setFontSize(10);
     doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 27);
 
@@ -147,7 +147,7 @@ const ViewTransactions = () => {
       margin: { top: 35 },
     });
 
-    doc.save('poolpay-report.pdf');
+    doc.save('payspark-report.pdf');
 
     Swal.fire({
       icon: 'success',

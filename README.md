@@ -1,8 +1,8 @@
-# PoolPay
+# PaySpark
 
 **Pay-to-enter access control with M-Pesa, an ESP32 and a servo-driven gate.**
 
-PoolPay is an end-to-end IoT payment terminal. A customer types a phone number and amount on a physical keypad, approves the M-Pesa prompt on their phone, and the gate unlocks once the payment is confirmed. It suits pools, gyms, parking and events: anywhere entry depends on payment. A companion web client adds browser payments and transaction reports.
+PaySpark is an end-to-end IoT payment terminal. A customer types a phone number and amount on a physical keypad, approves the M-Pesa prompt on their phone, and the gate unlocks once the payment is confirmed. It suits pools, gyms, parking and events: anywhere entry depends on payment. A companion web client adds browser payments and transaction reports.
 
 ![ESP32](https://img.shields.io/badge/ESP32-Arduino_Core-E7352C?logo=espressif&logoColor=white)
 ![M-Pesa](https://img.shields.io/badge/M--Pesa-Daraja_STK_Push-43B02A)
@@ -414,7 +414,7 @@ Stripe is not included in this repository, but it can sit alongside M-Pesa as a 
          {
            price_data: {
              currency: 'kes',
-             product_data: { name: 'PoolPay Entry' },
+             product_data: { name: 'PaySpark Entry' },
              unit_amount: Math.round(amount * 100), // Stripe uses the smallest currency unit
            },
            quantity: 1,
