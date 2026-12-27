@@ -300,7 +300,7 @@ void setup() {
   gateServo.attach(SERVO_PIN, 500, 2400);
   gateServo.write(SERVO_CLOSED_ANGLE);
 
-  showMessage("PoolPay", "Starting...");
+  showMessage("PaySpark", "Starting...");
   delay(2000);
 
   connectWiFi();
