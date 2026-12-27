@@ -1,160 +1,390 @@
-# PoolPay - ESP32 M-Pesa Payment Terminal
+# PoolPay
 
-PoolPay is an IoT-based payment terminal system. It allows users to enter a phone number and payment amount using a physical keypad, displays prompts on an I2C LCD, and triggers a Safaricom M-Pesa STK Push via a custom Node.js Express backend. On a **confirmed successful payment**, the ESP32 also drives a **servo motor** to unlock a gate, turnstile, or door lock, making it a drop-in "pay to enter" terminal for pools, gyms, parking, or event access.
+**Pay-to-enter access control with M-Pesa, an ESP32 and a servo-driven gate.**
 
-Instead of relying on fragile WebSocket connections, the ESP32 performs highly reliable HTTP polling against the backend database status endpoint to track transaction outcomes (Success, Cancelled, Wrong PIN, Insufficient Funds, etc.) in real-time.
+PoolPay is an end-to-end IoT payment terminal. A customer types a phone number and amount on a physical keypad, approves the M-Pesa prompt on their phone, and the gate unlocks once the payment is confirmed. It suits pools, gyms, parking and events: anywhere entry depends on payment. A companion web client adds browser payments and transaction reports.
 
-A companion React web client (`client/`) also exists for browser-based payments and a live transaction history view, backed by the same API and a Socket.IO feed.
+![ESP32](https://img.shields.io/badge/ESP32-Arduino_Core-E7352C?logo=espressif&logoColor=white)
+![M-Pesa](https://img.shields.io/badge/M--Pesa-Daraja_STK_Push-43B02A)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
+![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_8-47A248?logo=mongodb&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 
----
-
-## 🔌 Hardware Connections & Wiring
-
-### 1. ESP32 Dev Board
-
-<img src="https://commons.wikimedia.org/wiki/Special:FilePath/ESP32_Dev_Board.jpg?width=420" alt="ESP32 development board" width="420">
-
-*Photo: [ESP32 Dev Board.jpg](https://commons.wikimedia.org/wiki/File:ESP32_Dev_Board.jpg), Wikimedia Commons, CC BY-SA 4.0.*
-
-The brains of the terminal. Any standard ESP32 DevKit (30 or 38-pin) works: it connects to Wi-Fi, drives the keypad/LCD/servo, and talks HTTP to the backend.
-
-### 2. 4x3 Matrix Keypad
-
-<img src="https://commons.wikimedia.org/wiki/Special:FilePath/Keypad_arduino.jpg?width=420" alt="Matrix membrane keypad" width="420">
-
-*Photo: [Keypad arduino.jpg](https://commons.wikimedia.org/wiki/File:Keypad_arduino.jpg), Wikimedia Commons, CC BY-SA 4.0. (Shown: a 4x4 membrane keypad for reference; wiring below is for the 4x3 variant this project uses.)*
-
-| Keypad Pin | ESP32 GPIO | Description |
-| :--- | :--- | :--- |
-| **R1** | **14** | Row 1 |
-| **R2** | **27** | Row 2 |
-| **R3** | **26** | Row 3 |
-| **R4** | **25** | Row 4 |
-| **C1** | **33** | Column 1 |
-| **C2** | **32** | Column 2 |
-| **C3** | **13** | Column 3 |
-
-### 3. 16x2 I2C LCD Display
-
-<img src="https://commons.wikimedia.org/wiki/Special:FilePath/MELT_16x2_LCD_alphanumeric_display_07(DXO).jpg?width=420" alt="16x2 I2C LCD display" width="420">
-
-*Photo: [MELT 16x2 LCD alphanumeric display 07(DXO).jpg](https://commons.wikimedia.org/wiki/File:MELT_16x2_LCD_alphanumeric_display_07(DXO).jpg), Wikimedia Commons, CC0.*
-
-| LCD Pin | ESP32 Pin | Description |
-| :--- | :--- | :--- |
-| **VCC** | **5V** | Power Supply |
-| **GND** | **GND** | Ground |
-| **SDA** | **21** | I2C Data |
-| **SCL** | **22** | I2C Clock |
-
-### 4. SG90 Servo Motor (Gate / Turnstile Lock)
-
-<img src="https://commons.wikimedia.org/wiki/Special:FilePath/Tower_Pro_SG90_micro_servo_motor.jpg?width=420" alt="SG90 micro servo motor" width="420">
-
-*Photo: [Tower Pro SG90 micro servo motor.jpg](https://commons.wikimedia.org/wiki/File:Tower_Pro_SG90_micro_servo_motor.jpg), Wikimedia Commons, CC BY-SA 4.0.*
-
-Triggered automatically by the firmware when a poll returns `status: "success"`: it swings open to unlock, holds for a few seconds, then re-locks.
-
-| Servo Pin | ESP32 Pin | Description |
-| :--- | :--- | :--- |
-| **Signal** | **4** | PWM control signal |
-| **VCC (red)** | **External 5V** | Power (see note below) |
-| **GND (brown/black)** | **GND** | Ground, **must be shared** with the ESP32's GND |
-
-> ⚠️ **Power note:** An SG90 can briefly draw 500–700 mA when starting or stalling, enough to brown out an ESP32 powered from USB if you tap the servo off its onboard 5V pin. Power the servo from a separate 5V supply (or a buck converter off a bench supply) and tie its ground to the ESP32's ground. For anything larger than an SG90 (e.g. a real gate actuator/solenoid lock), drive it through a relay or MOSFET instead of powering it directly from the ESP32.
+> **Type. Approve. Enter.** No cash, no card reader, no app to install.
 
 ---
 
-## 🛠️ Project Structure
+## Table of Contents
+
+- [Highlights](#highlights)
+- [Architecture](#architecture)
+- [Repository Structure](#repository-structure)
+- [Terminal Experience](#terminal-experience)
+- [Hardware and Wiring](#hardware-and-wiring)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [API Reference](#api-reference)
+- [Deployment Notes](#deployment-notes)
+- [Limitations](#limitations)
+- [Roadmap](#roadmap)
+- [Extending: Card Payments with Stripe](#extending-card-payments-with-stripe)
+- [Acknowledgements](#acknowledgements)
+
+---
+
+## Highlights
+
+| | |
+|---|---|
+| **Controller** | ESP32 DevKit (30 or 38-pin) |
+| **Interface** | 4x3 matrix keypad and 16x2 I2C LCD |
+| **Actuator** | SG90 servo: unlocks for 5 seconds, then re-locks |
+| **Payments** | Safaricom Daraja STK Push, 1 to 150,000 KES |
+| **Result tracking** | HTTP polling every 3 seconds on the terminal, Socket.IO in the browser |
+| **Backend** | Node.js, Express, TypeScript and MongoDB |
+| **Web client** | React + Vite, with Excel and PDF transaction reports |
+| **Safeguards** | Input validation, rate limiting, `helmet` headers and startup configuration checks |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph T["Terminal"]
+        K["4x3 Keypad"] --> E["ESP32"]
+        E --> L["16x2 LCD"]
+        E --> S["Servo gate"]
+    end
+    W["React web client"]
+    B["Express backend"]
+    D[("MongoDB")]
+    M["Safaricom Daraja"]
+    P["Customer's phone"]
+
+    E <-->|"HTTP: pay and poll"| B
+    W <-->|"HTTP and Socket.IO"| B
+    B <--> D
+    B -->|"STK Push"| M
+    M -->|"Callback"| B
+    M <-->|"PIN prompt"| P
+```
+
+### Life of a Payment
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant E as ESP32
+    participant B as Backend
+    participant M as Daraja
+    participant D as MongoDB
+
+    C->>E: Enter phone and amount
+    E->>B: POST /api/stkpush
+    B->>M: STK Push request
+    M-->>B: CheckoutRequestID
+    B-->>E: CheckoutRequestID
+    M->>C: PIN prompt on phone
+    loop Every 3 seconds, up to 90 seconds
+        E->>B: GET /api/stkpush/status/:id
+        B-->>E: pending
+    end
+    C->>M: Enter PIN
+    M->>B: Payment callback
+    B->>D: Save result
+    E->>B: GET /api/stkpush/status/:id
+    B-->>E: success
+    E->>C: Gate unlocks for 5 seconds
+```
+
+**Why polling?** The terminal only makes short, independent HTTP requests. If one fails, the next poll tries again, with no persistent connection to restore.
+
+---
+
+## Repository Structure
 
 ```text
-├── arduino/
-│   └── mpesa_stkpush.cpp  # ESP32 Arduino Core source code (keypad, LCD, servo, HTTP polling)
+PaySpark/
+├── esp32/
+│   └── mpesa_stkpush.cpp        # Firmware: keypad, LCD, servo and HTTP polling
 ├── backend/
 │   ├── src/
-│   │   ├── index.ts       # Express server entry point, security middleware & Socket.IO server
-│   │   ├── routes/
-│   │   │   └── mpesa.ts   # Safaricom Daraja STK Push & Callback HTTP endpoints
-│   │   └── models/
-│   │       └── Payments.ts# MongoDB Transaction Schema
-│   ├── .env.example       # Template for Daraja/Mongo/server credentials
-│   └── tsconfig.json      # TypeScript compiler config
-├── client/                # Optional React web client (pay from a browser, view transaction history)
-└── README.md              # Project Documentation
+│   │   ├── index.ts             # Server entry point, middleware and Socket.IO
+│   │   ├── routes/mpesa.ts      # STK Push, callback, status and transactions
+│   │   └── models/Payments.ts   # MongoDB payment schema
+│   └── .env.example             # Configuration template
+├── client/
+│   └── src/pages/
+│       ├── homepage.tsx         # Landing page (/)
+│       ├── lipanampesa.tsx      # Pay with M-Pesa (/pay/mpesa)
+│       └── transaction.tsx      # History and exports (/transactions)
+└── README.md
 ```
 
 ---
 
-## 🚀 Getting Started
+## Terminal Experience
 
-### 1. Backend Setup
-The backend is built with Node.js, Express, TypeScript, and MongoDB, and ships with `helmet` (security headers), rate limiting on the payment endpoint, and startup validation of required environment variables.
+| Step | LCD | What happens |
+|---|---|---|
+| **1. Phone** | `Enter Phone` | Type at least 10 digits, e.g. `0712345678`, then press `#` |
+| **2. Amount** | `Amount:` | Type the amount in KES, then press `#` |
+| **3. Approve** | `Check Phone & Pay` | The customer enters their M-Pesa PIN; the keypad is locked |
+| **4. Enter** | `PAYMENT SUCCESS` | The gate unlocks, then re-locks after 5 seconds |
 
-1. Navigate to the `backend/` directory:
-   ```bash
-   cd backend
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Create a `.env` file from the example:
-   ```bash
-   cp .env.example .env
-   ```
-4. Fill in your Daraja credentials, MongoDB connection string, and local server port:
-   ```env
-   PORT=5000
-   NODE_ENV=development
-   CLIENT_ORIGIN=http://localhost:5174
-   MONGO_URI=mongodb://localhost:27017/mpesa
-   MPESA_CONSUMER_KEY=your_consumer_key
-   MPESA_CONSUMER_SECRET=your_consumer_secret
-   MPESA_PASSKEY=your_stk_push_passkey
-   MPESA_SHORTCODE=174379
-   TILL_NO=174379
-   MPESA_TRANSACTIONTYPE=CustomerPayBillOnline
-   MPESA_CALLBACK_URL=https://your-public-domain.ngrok-free.app/api/stkpush/callback
-   MPESA_BASE_URL=https://sandbox.safaricom.co.ke
-   ```
-   > 💡 **Note:** Safaricom requires a public HTTPS callback URL. Use a tool like **ngrok** to tunnel your local port `5000` to the internet (`ngrok http 5000`) and set `MPESA_CALLBACK_URL` accordingly.
-   >
-   > 🔒 **Security note:** `.env` is gitignored, keep it that way. Daraja consumer keys/secrets and passkeys are live credentials; never commit them, paste them into issues/chat logs, or reuse sandbox and production keys across environments. If a key ever leaks, rotate it in the [Daraja portal](https://developer.safaricom.co.ke/) immediately.
-5. Start the development server:
-   ```bash
-   npm run dev
-   ```
-   The server validates required env vars on boot and exits immediately with a clear error if any are missing, instead of failing later mid-payment.
+Press `*` while typing to clear everything and start again. After any result, the terminal returns to `Enter Phone`.
 
-### 2. ESP32 Firmware Configuration
-1. Open [arduino/mpesa_stkpush.cpp](file:///c:/Users/brian/Mpesa/arduino/mpesa_stkpush.cpp) in the Arduino IDE (rename extension to `.ino` if using the classic IDE) or build using PlatformIO.
-2. Ensure you have the following libraries installed:
-   * **Keypad** by Mark Stanley, Alexander Brevig
-   * **LiquidCrystal_I2C** by Frank de Brabander
-   * **ArduinoJson** by Benoit Blanchon (v6.x)
-   * **ESP32Servo** by Kevin Harrington / John K. Bennett (drives the gate servo)
-3. Set your Wi-Fi credentials (the checked-in placeholders must be replaced; never commit real Wi-Fi credentials):
-   ```cpp
-   const char* ssid = "YOUR_WIFI_SSID";
-   const char* password = "YOUR_WIFI_PASSWORD";
-   ```
-4. Change the backend API URLs to match your server's local network IP address (e.g., `192.168.1.148`):
-   ```cpp
-   const char* api_stkpush = "http://192.168.1.148:5000/api/stkpush";
-   const char* api_status_base = "http://192.168.1.148:5000/api/stkpush/status/";
-   ```
-5. Wire the SG90 servo signal wire to **GPIO 4** as described in the [wiring section](#4-sg90-servo-motor-gate--turnstile-lock) above, and adjust `SERVO_OPEN_ANGLE` / `GATE_OPEN_DURATION_MS` to match your gate hardware.
-6. Compile and upload to your ESP32 board!
+### Payment Results
+
+| Status | LCD | Meaning |
+|---|---|---|
+| `success` | `PAYMENT SUCCESS` | Paid; the gate opens |
+| `cancelled` | `USER CANCELLED` | The customer dismissed the prompt |
+| `wrong_pin` | `WRONG PIN` | Incorrect M-Pesa PIN |
+| `insufficient_funds` | `INSUFFICIENT FUNDS` | Balance too low |
+| `timeout` | `MPESA TIMEOUT` | M-Pesa reported a timeout |
+| `failure` | `PAYMENT FAILED` | Any other M-Pesa error |
+| *(no result)* | `TIMED OUT Try Again` | Nothing arrived within 90 seconds |
 
 ---
 
-## 💳 Payment Gateways
+## Hardware and Wiring
 
-### M-Pesa (Daraja STK Push): implemented
-The primary flow: the ESP32 collects phone + amount, the backend triggers an STK Push via Safaricom's Daraja API, and the result is polled back from MongoDB as described in the [User Workflow](#-user-workflow) below.
+| ESP32 DevKit | Matrix keypad | 16x2 LCD | SG90 servo |
+|:---:|:---:|:---:|:---:|
+| <img src="https://commons.wikimedia.org/wiki/Special:FilePath/ESP32_Dev_Board.jpg?width=420" alt="ESP32 development board" width="200"> | <img src="https://commons.wikimedia.org/wiki/Special:FilePath/Keypad_arduino.jpg?width=420" alt="Matrix membrane keypad" width="200"> | <img src="https://commons.wikimedia.org/wiki/Special:FilePath/MELT_16x2_LCD_alphanumeric_display_07(DXO).jpg?width=420" alt="16x2 LCD display" width="200"> | <img src="https://commons.wikimedia.org/wiki/Special:FilePath/Tower_Pro_SG90_micro_servo_motor.jpg?width=420" alt="SG90 micro servo motor" width="200"> |
 
-### Stripe (card payments): how to add it
-Stripe isn't wired up in this repo yet, but the backend is structured so it drops in cleanly alongside M-Pesa as a second payment route. This is a guide for adding it, not code that ships in this repo.
+*Photos are for reference; the keypad shown is a 4x4, while this project uses a 4x3. See [Acknowledgements](#acknowledgements) for credits.*
+
+| Component | Pin | ESP32 | Notes |
+|---|---|---|---|
+| **Keypad** | R1, R2, R3, R4 | GPIO 14, 27, 26, 25 | Rows, in order |
+| | C1, C2, C3 | GPIO 33, 32, 13 | Columns, in order |
+| **LCD** | SDA | GPIO 21 | I2C data |
+| | SCL | GPIO 22 | I2C clock |
+| | VCC | 5V | |
+| | GND | GND | |
+| **Servo** | Signal | GPIO 4 | PWM control |
+| | VCC (red) | **External 5V** | Not the ESP32's 5V pin |
+| | GND (brown/black) | GND | **Shared** with the external supply |
+
+> [!WARNING]
+> An SG90 can briefly draw 500-700 mA when starting or stalling, enough to brown out a USB-powered ESP32. Use a separate 5V supply and connect the grounds. Drive larger actuators, such as a solenoid lock, through a suitable relay or MOSFET with their own supply.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- Node.js 20+ and npm
+- A MongoDB instance, local or hosted
+- A [Safaricom Daraja](https://developer.safaricom.co.ke/) app with STK Push credentials
+- A public HTTPS URL for callbacks, such as an [ngrok](https://ngrok.com/) tunnel
+- Arduino IDE or PlatformIO, plus the hardware above
+
+### 1. Backend
+
+```bash
+git clone https://github.com/briankerio/PaySpark.git
+cd PaySpark/backend
+npm install
+cp .env.example .env
+```
+
+Expose port 5000 so that Safaricom can deliver callbacks:
+
+```bash
+ngrok http 5000
+```
+
+Fill in `.env` (see [Configuration](#configuration)), setting `MPESA_CALLBACK_URL` to your public URL followed by `/api/stkpush/callback`. Then start the server:
+
+```bash
+npm run dev
+```
+
+If a required variable is missing, the server names it and exits.
+
+### 2. ESP32 Firmware
+
+1. Open [`esp32/mpesa_stkpush.cpp`](esp32/mpesa_stkpush.cpp) in PlatformIO, or rename it to `.ino` for the Arduino IDE.
+2. Install these libraries:
+
+   | Library | Author |
+   |---|---|
+   | **Keypad** | Mark Stanley, Alexander Brevig |
+   | **LiquidCrystal_I2C** | Frank de Brabander |
+   | **ArduinoJson** (v6.x) | Benoit Blanchon |
+   | **ESP32Servo** | Kevin Harrington, John K. Bennett |
+
+3. Set your Wi-Fi details and the backend's local IP address:
+
+   ```cpp
+   const char* ssid = "YOUR_WIFI_SSID";
+   const char* password = "YOUR_WIFI_PASSWORD";
+
+   const char* api_stkpush = "http://192.168.1.148:5000/api/stkpush";
+   const char* api_status_base = "http://192.168.1.148:5000/api/stkpush/status/";
+   ```
+
+4. Compile and upload. The LCD shows `Enter Phone` when the terminal is ready.
+
+> [!TIP]
+> If the LCD lights up but shows no text, check its I2C address. The firmware uses `0x27`; some modules use `0x3F`.
+
+### 3. Web Client (Optional)
+
+Create `client/.env`:
+
+```env
+VITE_API_URL=http://localhost:5000/api
+```
+
+Then, from the repository root:
+
+```bash
+cd client
+npm install
+npm run dev -- --port 5174
+```
+
+Open `http://localhost:5174`.
+
+---
+
+## Configuration
+
+### Backend (`backend/.env`)
+
+| Variable | Required | Example | Description |
+|---|:---:|---|---|
+| `MONGO_URI` | ✅ | `mongodb://localhost:27017/mpesa_db` | MongoDB connection string |
+| `MPESA_CONSUMER_KEY` | ✅ | | Daraja consumer key |
+| `MPESA_CONSUMER_SECRET` | ✅ | | Daraja consumer secret |
+| `MPESA_PASSKEY` | ✅ | | STK Push passkey |
+| `MPESA_SHORTCODE` | ✅ | `174379` | Business short code |
+| `MPESA_CALLBACK_URL` | ✅ | `https://<your-domain>/api/stkpush/callback` | Public HTTPS callback URL |
+| `MPESA_BASE_URL` | ✅ | `https://sandbox.safaricom.co.ke` | Daraja environment |
+| `TILL_NO` | ✅ * | `174379` | Number that receives the payment |
+| `MPESA_TRANSACTIONTYPE` | ✅ * | `CustomerPayBillOnline` | Daraja transaction type |
+| `PORT` | | `5000` | Server port |
+| `NODE_ENV` | | `development` | Callback bodies are logged unless this is `production` |
+| `CLIENT_ORIGIN` | | `http://localhost:5174` | Allowed Socket.IO origin |
+
+\* Needed for payments, but not checked at startup.
+
+### Web Client (`client/.env`)
+
+| Variable | Required | Description |
+|---|:---:|---|
+| `VITE_API_URL` | ✅ | Backend URL, including `/api` |
+| `VITE_SOCKET_URL` | | Socket.IO URL; defaults to `VITE_API_URL` without `/api` |
+
+### Firmware (`esp32/mpesa_stkpush.cpp`)
+
+| Constant | Default | Description |
+|---|---|---|
+| `SERVO_CLOSED_ANGLE` | `0` | Locked position, in degrees |
+| `SERVO_OPEN_ANGLE` | `90` | Unlocked position, in degrees |
+| `GATE_OPEN_DURATION_MS` | `5000` | How long the gate stays unlocked |
+| `POLL_INTERVAL_MS` | `3000` | Time between status checks |
+| `PAYMENT_TIMEOUT_MS` | `90000` | How long to wait for a result |
+
+---
+
+## API Reference
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | [`/api/stkpush`](#post-apistkpush) | Start a payment |
+| `GET` | [`/api/stkpush/status/:checkoutRequestId`](#get-apistkpushstatuscheckoutrequestid) | Check a payment |
+| `POST` | `/api/stkpush/callback` | Receive results from Safaricom |
+| `GET` | `/api/transactions` | List the 50 most recent transactions |
+
+Routes under `/api/stkpush` share a limit of **10 requests per minute per IP**. Exceeding it returns `429`.
+
+### `POST /api/stkpush`
+
+| Field | Type | Description |
+|---|---|---|
+| `phone` | string | `07...`, `01...`, `254...` or `+254...` |
+| `amount` | number | 1 to 150,000 KES |
+
+```bash
+curl -X POST http://localhost:5000/api/stkpush \
+  -H "Content-Type: application/json" \
+  -d '{"phone": "0712345678", "amount": 100}'
+```
+
+A successful request returns Daraja's response. Keep its `CheckoutRequestID` to check the payment.
+
+| Status | Cause |
+|---|---|
+| `400` | Missing or invalid phone number, or invalid amount |
+| `500` | Daraja rejected the request or could not be reached |
+
+### `GET /api/stkpush/status/:checkoutRequestId`
+
+```json
+{
+  "status": "success",
+  "resultCode": 0,
+  "resultDesc": "The service request is processed successfully."
+}
+```
+
+Until the callback arrives, this returns `404` with `{ "status": "pending" }`. See [Payment Results](#payment-results) for the other values.
+
+### Socket.IO
+
+| Direction | Event | Payload |
+|---|---|---|
+| Client to server | `join_checkout` | `{ checkoutRequestId }` |
+| Server to client | `transaction_update` | Status, amount, receipt, phone and result details |
+
+---
+
+## Deployment Notes
+
+- **Secrets:** never commit `.env` files, Daraja credentials or real Wi-Fi details. If a key leaks, rotate it in the Daraja portal.
+- **Going live:** replace the sandbox URL, short code, passkey and credentials with production values.
+- **Access control:** put authentication in front of the backend before exposing it publicly.
+- **Network:** the firmware uses plain HTTP, so keep the terminal and backend on a trusted local network.
+
+---
+
+## Limitations
+
+- **Status checks can hit the rate limit.** The terminal polls about 20 times a minute against a limit of 10, so slow payments may be confirmed late or time out on the terminal.
+- **No API authentication.** Anyone who can reach the backend can list transactions, including full phone numbers. Callbacks are not verified as coming from Safaricom.
+- **Development server only.** `npm start` does not yet resolve the compiled `@/` import paths; use `npm run dev`.
+- **Withdrawals are not implemented.** The transactions page has a withdrawal form, but the backend has no matching endpoint.
+- **Fixed device settings.** Changing the Wi-Fi network or backend address means re-uploading the firmware.
+
+---
+
+## Roadmap
+
+- [ ] Limit only payment requests, not status checks or callbacks
+- [ ] Authenticate the API and verify callbacks
+- [ ] Fix the production build
+- [ ] Add the withdrawal endpoint
+- [ ] Set up Wi-Fi and the backend address without re-uploading firmware
+- [ ] Add card payments with Stripe
+
+---
+
+## Extending: Card Payments with Stripe
+
+Stripe is not included in this repository, but it can sit alongside M-Pesa as a second payment route.
+
+<details>
+<summary><strong>Show the integration guide</strong></summary>
+
+<br>
 
 1. **Install the SDK** in `backend/`:
    ```bash
@@ -232,20 +462,16 @@ Stripe isn't wired up in this repo yet, but the backend is structured so it drop
    ```
    Use Stripe's [test card `4242 4242 4242 4242`](https://stripe.com/docs/testing) (any future expiry, any CVC) to simulate a successful card payment end-to-end.
 
+</details>
+
 ---
 
-## 📱 User Workflow
-1. **Idle State**: LCD displays `Enter Phone`.
-2. **Phone Number Entry**: Input the customer's phone number (e.g. `0717000480`) and press `#` to proceed.
-   * If you make a mistake, press `*` to clear and start over.
-3. **Amount Entry**: LCD displays `Amount:`. Key in the payment amount and press `#`.
-4. **Push Sent**: ESP32 hits `/api/stkpush`, triggers Safaricom, receives the checkout request ID, and changes the LCD to `Check Phone & Pay`.
-5. **State Lock**: Keypad input is disabled during payment processing.
-6. **Polling**: ESP32 queries the backend status endpoint every 3 seconds (giving up after 90 seconds).
-7. **Result Dispatch**: Once the user enters their PIN on their phone, the callback updates MongoDB, and the ESP32 registers the payment status on its next poll:
-   * **SUCCESS**: the LCD shows `PAYMENT SUCCESS` and the **servo unlocks the gate** for `GATE_OPEN_DURATION_MS` (default 5s) before automatically re-locking.
-   * **CANCELLED**
-   * **WRONG PIN**
-   * **INSUFFICIENT FUNDS**
-   * **TIMEOUT**
-8. After displaying the outcome, the terminal resets back to `Enter Phone`.
+## Acknowledgements
+
+- [Safaricom Daraja](https://developer.safaricom.co.ke/) for the M-Pesa API
+- The authors of the Arduino libraries listed in [Quick Start](#2-esp32-firmware)
+- Wikimedia Commons for the hardware photos:
+  - [ESP32 Dev Board](https://commons.wikimedia.org/wiki/File:ESP32_Dev_Board.jpg), CC BY-SA 4.0
+  - [Keypad](https://commons.wikimedia.org/wiki/File:Keypad_arduino.jpg), CC BY-SA 4.0
+  - [MELT 16x2 LCD](https://commons.wikimedia.org/wiki/File:MELT_16x2_LCD_alphanumeric_display_07(DXO).jpg), CC0
+  - [Tower Pro SG90](https://commons.wikimedia.org/wiki/File:Tower_Pro_SG90_micro_servo_motor.jpg), CC BY-SA 4.0
