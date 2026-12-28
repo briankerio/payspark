@@ -9,6 +9,7 @@ PaySpark is an end-to-end IoT payment terminal. A customer types a phone number 
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_8-47A248?logo=mongodb&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-optional_cache-FF4438?logo=redis&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 
 > **Type. Approve. Enter.** No cash, no card reader, no app to install.
@@ -42,7 +43,7 @@ PaySpark is an end-to-end IoT payment terminal. A customer types a phone number 
 | **Actuator** | SG90 servo: unlocks for 5 seconds, then re-locks |
 | **Payments** | Safaricom Daraja STK Push, 1 to 150,000 KES |
 | **Result tracking** | HTTP polling every 3 seconds on the terminal, Socket.IO in the browser |
-| **Backend** | Node.js, Express, TypeScript and MongoDB |
+| **Backend** | Node.js, Express, TypeScript, MongoDB and an optional Redis cache |
 | **Web client** | React + Vite, with a live transaction list and Excel and PDF reports |
 | **Safeguards** | Input validation, rate limiting, `helmet` headers and startup configuration checks |
 
@@ -60,12 +61,14 @@ flowchart LR
     W["React web client"]
     B["Express backend"]
     D[("MongoDB")]
+    R[("Redis cache")]
     M["Safaricom Daraja"]
     P["Customer's phone"]
 
     E <-->|"HTTP: pay and poll"| B
     W <-->|"HTTP and Socket.IO"| B
     B <--> D
+    B <-.->|"Optional"| R
     B -->|"STK Push"| M
     M -->|"Callback"| B
     M <-->|"PIN prompt"| P
@@ -112,6 +115,7 @@ PaySpark/
 ├── backend/
 │   ├── src/
 │   │   ├── index.ts             # Server entry point, middleware and Socket.IO
+│   │   ├── cache.ts             # Optional Redis cache
 │   │   ├── routes/mpesa.ts      # STK Push, callback, status and transactions
 │   │   └── models/Payments.ts   # MongoDB payment schema
 │   └── .env.example             # Configuration template
@@ -181,6 +185,7 @@ Press `*` while typing to clear everything and start again. After any result, th
 
 - Node.js 20+ and npm
 - A MongoDB instance, local or hosted
+- Optional: a Redis server
 - A [Safaricom Daraja](https://developer.safaricom.co.ke/) app with STK Push credentials
 - A public HTTPS URL for callbacks, such as an [ngrok](https://ngrok.com/) tunnel
 - Arduino IDE or PlatformIO, plus the hardware above
@@ -270,6 +275,7 @@ Open `http://localhost:5174`.
 | `MPESA_BASE_URL` | ✅ | `https://sandbox.safaricom.co.ke` | Daraja environment |
 | `TILL_NO` | ✅ * | `174379` | Number that receives the payment |
 | `MPESA_TRANSACTIONTYPE` | ✅ * | `CustomerPayBillOnline` | Daraja transaction type |
+| `REDIS_URL` | | `redis://localhost:6379` | Redis connection string; leave empty to run without a cache |
 | `PORT` | | `5000` | Server port |
 | `NODE_ENV` | | `development` | Callback bodies are logged unless this is `production` |
 | `CLIENT_ORIGIN` | | `http://localhost:5174` | Allowed Socket.IO origin |
@@ -304,7 +310,7 @@ Open `http://localhost:5174`.
 | `POST` | `/api/stkpush/callback` | Receive results from Safaricom |
 | `GET` | `/api/transactions` | List the 50 most recent transactions |
 
-Routes under `/api/stkpush` share a limit of **10 requests per minute per IP**. Exceeding it returns `429`.
+Starting a payment is limited to **10 requests per minute per IP**. Exceeding it returns `429`. Status checks and callbacks are not limited.
 
 ### `POST /api/stkpush`
 
@@ -351,6 +357,7 @@ Until the callback arrives, this returns `404` with `{ "status": "pending" }`. S
 
 ## Deployment Notes
 
+- **Redis:** when `REDIS_URL` is set, the backend caches the Daraja access token until shortly before it expires, and final payment results for one hour. If Redis is unavailable, payments continue without it. The cached token is a live credential, so keep Redis private and password-protected.
 - **Secrets:** never commit `.env` files, Daraja credentials or real Wi-Fi details. If a key leaks, rotate it in the Daraja portal.
 - **Going live:** replace the sandbox URL, short code, passkey and credentials with production values.
 - **Access control:** put authentication in front of the backend before exposing it publicly.
@@ -360,7 +367,6 @@ Until the callback arrives, this returns `404` with `{ "status": "pending" }`. S
 
 ## Limitations
 
-- **Status checks can hit the rate limit.** The terminal polls about 20 times a minute against a limit of 10, so slow payments may be confirmed late or time out on the terminal.
 - **No API authentication.** Anyone who can reach the backend can list transactions or follow them live, including full phone numbers. Callbacks are not verified as coming from Safaricom.
 - **Development server only.** `npm start` does not yet resolve the compiled `@/` import paths; use `npm run dev`.
 - **Withdrawals are not implemented.** The transactions page has a withdrawal form, but the backend has no matching endpoint.
@@ -370,7 +376,6 @@ Until the callback arrives, this returns `404` with `{ "status": "pending" }`. S
 
 ## Roadmap
 
-- [ ] Limit only payment requests, not status checks or callbacks
 - [ ] Authenticate the API and verify callbacks
 - [ ] Fix the production build
 - [ ] Add the withdrawal endpoint

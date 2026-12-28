@@ -69,6 +69,8 @@ app.use(cors());
 app.use(express.json({ limit: '100kb' }));
 
 // Throttle the payment-initiating endpoint to blunt STK Push abuse/spam.
+// Status polls and Safaricom callbacks must stay unthrottled, or paid
+// customers could be left waiting at a locked gate.
 const stkPushLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 10,
@@ -76,7 +78,7 @@ const stkPushLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many payment requests, please try again shortly.' },
 });
-app.use('/api/stkpush', stkPushLimiter);
+app.post('/api/stkpush', stkPushLimiter);
 
 // Routes
 app.get('/', (req, res) => {
