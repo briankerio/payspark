@@ -1,6 +1,8 @@
+import { createHash } from 'crypto';
 import express, { Request, Response } from 'express';
 import axios from 'axios';
 import MpesaPayment from '@/models/Payments';
+import { cacheDelete, cacheGet, cacheSet } from '@/cache';
 import 'dotenv/config';
 
 const router = express.Router();
@@ -51,7 +53,20 @@ const mapResultToStatus = (resultCode: number, resultDesc?: string): string => {
   return 'failure';
 };
 
+// Scoped to the environment and app, so sandbox and production never mix.
+const TOKEN_CACHE_KEY = `payspark:daraja-token:${createHash('sha256')
+  .update(`${MPESA_BASE_URL}|${MPESA_CONSUMER_KEY}|${MPESA_CONSUMER_SECRET}`)
+  .digest('hex')
+  .slice(0, 16)}`;
+
+const STATUS_CACHE_TTL_SECONDS = 60 * 60;
+const statusCacheKey = (checkoutRequestId: string): string =>
+  `payspark:payment-status:${checkoutRequestId}`;
+
 const getAccessToken = async (): Promise<string> => {
+  const cached = await cacheGet(TOKEN_CACHE_KEY);
+  if (cached) return cached;
+
   try {
     const response = await axios.get(
       `${MPESA_BASE_URL}/oauth/v1/generate?grant_type=client_credentials`,
@@ -62,12 +77,20 @@ const getAccessToken = async (): Promise<string> => {
         },
       }
     );
-    return response.data['access_token'] as string;
+    const token = response.data['access_token'] as string;
+
+    // Expire a minute early so a token never lapses mid-request.
+    const ttl = Number(response.data['expires_in']) - 60;
+    if (token && ttl > 0) await cacheSet(TOKEN_CACHE_KEY, token, ttl);
+    return token;
   } catch (err: any) {
     console.error('Failed to obtain M-Pesa access token:', err?.response?.data || err.message);
     throw err;
   }
 };
+
+const isInvalidTokenError = (error: any): boolean =>
+  error?.response?.status === 401 || error?.response?.data?.errorCode === '404.001.03';
 
 // POST /api/stkpush
 router.post('/stkpush', async (req: Request, res: Response) => {
@@ -95,8 +118,6 @@ router.post('/stkpush', async (req: Request, res: Response) => {
   console.log('Callback URL:', MPESA_CALLBACK_URL);
 
   try {
-    const accessToken = await getAccessToken();
-
     const now = new Date();
     const tzOffset = now.getTimezoneOffset() * 60000;
     const localDate = new Date(now.getTime() - tzOffset);
@@ -120,16 +141,24 @@ router.post('/stkpush', async (req: Request, res: Response) => {
       TransactionDesc: 'Online Payment',
     };
 
-    const stkResponse = await axios.post(
-      `${MPESA_BASE_URL}/mpesa/stkpush/v1/processrequest`,
-      payload,
-      {
+    const sendStkPush = async () =>
+      axios.post(`${MPESA_BASE_URL}/mpesa/stkpush/v1/processrequest`, payload, {
         headers: {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${await getAccessToken()}`,
           'Content-Type': 'application/json',
         },
-      }
-    );
+      });
+
+    let stkResponse;
+    try {
+      stkResponse = await sendStkPush();
+    } catch (error: any) {
+      // Daraja rejected the token, so no prompt was sent: it is safe to drop
+      // the cached token and retry once with a new one.
+      if (!isInvalidTokenError(error)) throw error;
+      await cacheDelete(TOKEN_CACHE_KEY);
+      stkResponse = await sendStkPush();
+    }
 
     res.status(200).json(stkResponse.data);
   } catch (error: any) {
@@ -201,6 +230,15 @@ router.post('/stkpush/callback', async (req: Request, res: Response) => {
 
     await transaction.save();
 
+    // Not awaited: the cache must not delay the live updates or the ack.
+    if (CheckoutRequestID) {
+      void cacheSet(
+        statusCacheKey(CheckoutRequestID),
+        JSON.stringify({ status: statusStr, resultCode: ResultCode, resultDesc: ResultDesc }),
+        STATUS_CACHE_TTL_SECONDS
+      );
+    }
+
     const io = req.app.get('io');
     if (io) {
       // Same shape as GET /api/transactions, so clients can merge it directly.
@@ -229,7 +267,15 @@ router.post('/stkpush/callback', async (req: Request, res: Response) => {
 // GET /api/stkpush/status/:checkoutRequestId
 router.get('/stkpush/status/:checkoutRequestId', async (req: Request, res: Response) => {
   try {
-    const { checkoutRequestId } = req.params;
+    const checkoutRequestId = String(req.params.checkoutRequestId);
+
+    // Only final results are cached; "pending" always comes from MongoDB.
+    const cached = await cacheGet(statusCacheKey(checkoutRequestId));
+    if (cached) {
+      res.json(JSON.parse(cached));
+      return;
+    }
+
     const transaction = await MpesaPayment.findOne({ CheckoutRequestID: checkoutRequestId });
 
     if (transaction) {
