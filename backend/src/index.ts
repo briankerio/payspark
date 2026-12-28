@@ -51,6 +51,13 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Live feed for the transactions page. The ack tells the client it is
+  // subscribed, so it can refetch without missing payments in between.
+  socket.on('join_transactions', (ack?: () => void) => {
+    socket.join('transactions');
+    if (typeof ack === 'function') ack();
+  });
+
   socket.on('disconnect', (reason: string) => {
     console.log('Socket disconnected:', socket.id, reason);
   });
