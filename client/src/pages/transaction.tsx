@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { io } from 'socket.io-client';
 import { Loader2, FileDown, Search, Send } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
@@ -18,31 +19,70 @@ interface Transaction {
   TransactionDate: string;
 }
 
+const MAX_TRANSACTIONS = 50; // matches GET /api/transactions
+
+/** Combines two lists without duplicates, newest first. */
+const mergeTransactions = (current: Transaction[], incoming: Transaction[]): Transaction[] => {
+  const byId = new Map([...current, ...incoming].map((tx) => [tx._id, tx]));
+  return [...byId.values()]
+    .sort((a, b) => new Date(b.TransactionDate).getTime() - new Date(a.TransactionDate).getTime())
+    .slice(0, MAX_TRANSACTIONS);
+};
+
 const ViewTransactions = () => {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [live, setLive] = useState(false);
   const [search, setSearch] = useState('');
   const [withdrawPhone, setWithdrawPhone] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
 
   const API_URL = import.meta.env.VITE_API_URL;
+  // Prefer VITE_SOCKET_URL, else strip the trailing /api from API_URL
+  const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || (API_URL || '').replace(/\/?api\/?$/, '');
 
   useEffect(() => {
+    let active = true;
+
     const fetchTransactions = async () => {
       try {
         const res = await axios.get(`${API_URL}/transactions`);
-        setTransactions(res.data);
+        if (!active) return;
+        setTransactions((current) => mergeTransactions(current, res.data));
+        setError(null);
       } catch (err: any) {
-        setError(err.response?.data?.error || 'Error fetching transactions');
+        if (active) setError(err.response?.data?.error || 'Error fetching transactions');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     fetchTransactions();
-  }, [API_URL]);
+
+    const socket = io(SOCKET_URL, { transports: ['websocket'] });
+
+    // Runs on every (re)connect: subscribe, then refetch to catch up on
+    // payments made while disconnected.
+    socket.on('connect', () => {
+      socket.emit('join_transactions', () => {
+        if (!active) return;
+        setLive(true);
+        fetchTransactions();
+      });
+    });
+    socket.on('disconnect', () => setLive(false));
+    socket.on('transaction_created', (tx: Transaction) => {
+      setTransactions((current) => mergeTransactions(current, [tx]));
+    });
+
+    return () => {
+      active = false;
+      socket.off();
+      socket.disconnect();
+    };
+  }, [API_URL, SOCKET_URL]);
 
   const maskPhone = (phone: string) => {
     return phone.replace(/(\d{4})(\d{3})(\d{2})(\d{1})/, (_, a, _b, _c, d) => `${a}****${d}`);
@@ -188,7 +228,13 @@ const ViewTransactions = () => {
     <div className="min-h-screen bg-slate-50 py-10 px-4 font-sans">
       <div className="max-w-6xl mx-auto bg-white shadow-md rounded-xl p-6 border">
         <div className="flex justify-between items-center mb-6">
-          <h1 className="text-2xl font-bold text-green-700">Recent M-Pesa Transactions</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold text-green-700">Recent M-Pesa Transactions</h1>
+            <span role="status" className={`flex items-center gap-1.5 text-xs font-medium ${live ? 'text-green-600' : 'text-slate-400'}`}>
+              <span className={`w-2 h-2 rounded-full ${live ? 'bg-green-500 animate-pulse' : 'bg-slate-300'}`} />
+              {live ? 'Live' : 'Offline'}
+            </span>
+          </div>
           <div className="flex gap-2">
             <button onClick={exportToExcel} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm">
               <FileDown className="inline mr-1 w-4 h-4" /> Excel

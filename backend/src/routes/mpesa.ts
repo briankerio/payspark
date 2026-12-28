@@ -202,6 +202,10 @@ router.post('/stkpush/callback', async (req: Request, res: Response) => {
     await transaction.save();
 
     const io = req.app.get('io');
+    if (io) {
+      // Same shape as GET /api/transactions, so clients can merge it directly.
+      io.to('transactions').emit('transaction_created', transaction.toJSON());
+    }
     if (io && CheckoutRequestID) {
       io.to(CheckoutRequestID).emit('transaction_update', {
         checkoutRequestId: CheckoutRequestID,

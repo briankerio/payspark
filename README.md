@@ -43,7 +43,7 @@ PaySpark is an end-to-end IoT payment terminal. A customer types a phone number 
 | **Payments** | Safaricom Daraja STK Push, 1 to 150,000 KES |
 | **Result tracking** | HTTP polling every 3 seconds on the terminal, Socket.IO in the browser |
 | **Backend** | Node.js, Express, TypeScript and MongoDB |
-| **Web client** | React + Vite, with Excel and PDF transaction reports |
+| **Web client** | React + Vite, with a live transaction list and Excel and PDF reports |
 | **Safeguards** | Input validation, rate limiting, `helmet` headers and startup configuration checks |
 
 ---
@@ -342,8 +342,10 @@ Until the callback arrives, this returns `404` with `{ "status": "pending" }`. S
 
 | Direction | Event | Payload |
 |---|---|---|
-| Client to server | `join_checkout` | `{ checkoutRequestId }` |
-| Server to client | `transaction_update` | Status, amount, receipt, phone and result details |
+| Client to server | `join_checkout` | `{ checkoutRequestId }`: follow one payment |
+| Client to server | `join_transactions` | Optional acknowledgement callback: follow all payments |
+| Server to client | `transaction_update` | Status, amount, receipt, phone and result details for the followed payment |
+| Server to client | `transaction_created` | The saved transaction, in the same format as `GET /api/transactions` |
 
 ---
 
@@ -359,7 +361,7 @@ Until the callback arrives, this returns `404` with `{ "status": "pending" }`. S
 ## Limitations
 
 - **Status checks can hit the rate limit.** The terminal polls about 20 times a minute against a limit of 10, so slow payments may be confirmed late or time out on the terminal.
-- **No API authentication.** Anyone who can reach the backend can list transactions, including full phone numbers. Callbacks are not verified as coming from Safaricom.
+- **No API authentication.** Anyone who can reach the backend can list transactions or follow them live, including full phone numbers. Callbacks are not verified as coming from Safaricom.
 - **Development server only.** `npm start` does not yet resolve the compiled `@/` import paths; use `npm run dev`.
 - **Withdrawals are not implemented.** The transactions page has a withdrawal form, but the backend has no matching endpoint.
 - **Fixed device settings.** Changing the Wi-Fi network or backend address means re-uploading the firmware.
