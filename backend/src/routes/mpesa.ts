@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import express, { Request, Response } from 'express';
 import axios from 'axios';
-import MpesaPayment from '@/models/Payments';
+import { createPayment, findPaymentByCheckoutId, listRecentPayments } from '@/models/Payments';
 import { cacheDelete, cacheGet, cacheSet } from '@/cache';
 import 'dotenv/config';
 
@@ -179,7 +179,7 @@ router.post('/stkpush/callback', async (req: Request, res: Response) => {
   }
   const callback = req.body?.Body?.stkCallback;
 
-  if (!callback) {
+  if (!callback?.CheckoutRequestID) {
     res.status(400).json({ message: 'Invalid callback payload' });
     return;
   }
@@ -217,32 +217,33 @@ router.post('/stkpush/callback', async (req: Request, res: Response) => {
   try {
     // Save to DB regardless of success or failure so /status and /transactions
     // always have a record to report back to the ESP32 / web client.
-    const transaction = new MpesaPayment({
+    const transaction = await createPayment({
       MerchantRequestID,
       CheckoutRequestID,
       ResultCode,
       ResultDesc,
       Amount: amount,
       MpesaReceiptNumber: receipt,
-      TransactionDate: new Date(),
       PhoneNumber: phone,
     });
 
-    await transaction.save();
+    // Safaricom can deliver the same callback twice: record and announce it once.
+    if (!transaction) {
+      res.status(200).json({ message: 'Callback already processed' });
+      return;
+    }
 
     // Not awaited: the cache must not delay the live updates or the ack.
-    if (CheckoutRequestID) {
-      void cacheSet(
-        statusCacheKey(CheckoutRequestID),
-        JSON.stringify({ status: statusStr, resultCode: ResultCode, resultDesc: ResultDesc }),
-        STATUS_CACHE_TTL_SECONDS
-      );
-    }
+    void cacheSet(
+      statusCacheKey(CheckoutRequestID),
+      JSON.stringify({ status: statusStr, resultCode: ResultCode, resultDesc: ResultDesc }),
+      STATUS_CACHE_TTL_SECONDS
+    );
 
     const io = req.app.get('io');
     if (io) {
       // Same shape as GET /api/transactions, so clients can merge it directly.
-      io.to('transactions').emit('transaction_created', transaction.toJSON());
+      io.to('transactions').emit('transaction_created', transaction);
     }
     if (io && CheckoutRequestID) {
       io.to(CheckoutRequestID).emit('transaction_update', {
@@ -269,14 +270,14 @@ router.get('/stkpush/status/:checkoutRequestId', async (req: Request, res: Respo
   try {
     const checkoutRequestId = String(req.params.checkoutRequestId);
 
-    // Only final results are cached; "pending" always comes from MongoDB.
+    // Only final results are cached; "pending" always comes from PostgreSQL.
     const cached = await cacheGet(statusCacheKey(checkoutRequestId));
     if (cached) {
       res.json(JSON.parse(cached));
       return;
     }
 
-    const transaction = await MpesaPayment.findOne({ CheckoutRequestID: checkoutRequestId });
+    const transaction = await findPaymentByCheckoutId(checkoutRequestId);
 
     if (transaction) {
       res.json({
@@ -295,9 +296,7 @@ router.get('/stkpush/status/:checkoutRequestId', async (req: Request, res: Respo
 // GET /api/transactions
 router.get('/transactions', async (_req: Request, res: Response) => {
   try {
-    const transactions = await MpesaPayment.find()
-      .sort({ TransactionDate: -1 })
-      .limit(50);
+    const transactions = await listRecentPayments();
 
     res.json(transactions);
   } catch (err) {
