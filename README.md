@@ -249,17 +249,12 @@ If a required variable is missing, the server names it and exits.
 
 ### 3. Web Client (Optional)
 
-Create `client/.env`:
-
-```env
-VITE_API_URL=http://localhost:5000/api
-```
-
-Then, from the repository root:
+From the repository root:
 
 ```bash
 cd client
 npm install
+cp .env.example .env
 npm run dev -- --port 5174
 ```
 
