@@ -8,7 +8,7 @@ PaySpark is an end-to-end IoT payment terminal. A customer types a phone number 
 ![M-Pesa](https://img.shields.io/badge/M--Pesa-Daraja_STK_Push-43B02A)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express&logoColor=white)
-![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_8-47A248?logo=mongodb&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-database-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-optional_cache-FF4438?logo=redis&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 
@@ -43,7 +43,7 @@ PaySpark is an end-to-end IoT payment terminal. A customer types a phone number 
 | **Actuator** | SG90 servo: unlocks for 5 seconds, then re-locks |
 | **Payments** | Safaricom Daraja STK Push, 1 to 150,000 KES |
 | **Result tracking** | HTTP polling every 3 seconds on the terminal, Socket.IO in the browser |
-| **Backend** | Node.js, Express, TypeScript, MongoDB and an optional Redis cache |
+| **Backend** | Node.js, Express, TypeScript, PostgreSQL and an optional Redis cache |
 | **Web client** | React + Vite, with a live transaction list and Excel and PDF reports |
 | **Safeguards** | Input validation, rate limiting, `helmet` headers and startup configuration checks |
 
@@ -60,7 +60,7 @@ flowchart LR
     end
     W["React web client"]
     B["Express backend"]
-    D[("MongoDB")]
+    D[("PostgreSQL")]
     R[("Redis cache")]
     M["Safaricom Daraja"]
     P["Customer's phone"]
@@ -82,7 +82,7 @@ sequenceDiagram
     participant E as ESP32
     participant B as Backend
     participant M as Daraja
-    participant D as MongoDB
+    participant D as PostgreSQL
 
     C->>E: Enter phone and amount
     E->>B: POST /api/stkpush
@@ -117,7 +117,8 @@ PaySpark/
 │   │   ├── index.ts             # Server entry point, middleware and Socket.IO
 │   │   ├── cache.ts             # Optional Redis cache
 │   │   ├── routes/mpesa.ts      # STK Push, callback, status and transactions
-│   │   └── models/Payments.ts   # MongoDB payment schema
+│   │   ├── db.ts                # PostgreSQL connection
+│   │   └── models/Payments.ts   # Payment table and queries
 │   └── .env.example             # Configuration template
 ├── client/
 │   └── src/pages/
@@ -184,7 +185,7 @@ Press `*` while typing to clear everything and start again. After any result, th
 ### Prerequisites
 
 - Node.js 20+ and npm
-- A MongoDB instance, local or hosted
+- A PostgreSQL server, local or hosted
 - Optional: a Redis server
 - A [Safaricom Daraja](https://developer.safaricom.co.ke/) app with STK Push credentials
 - A public HTTPS URL for callbacks, such as an [ngrok](https://ngrok.com/) tunnel
@@ -197,6 +198,12 @@ git clone https://github.com/briankerio/PaySpark.git
 cd PaySpark/backend
 npm install
 cp .env.example .env
+```
+
+Create the database. The server creates the `payments` table on first start:
+
+```bash
+createdb -U postgres payspark
 ```
 
 Expose port 5000 so that Safaricom can deliver callbacks:
@@ -242,17 +249,12 @@ If a required variable is missing, the server names it and exits.
 
 ### 3. Web Client (Optional)
 
-Create `client/.env`:
-
-```env
-VITE_API_URL=http://localhost:5000/api
-```
-
-Then, from the repository root:
+From the repository root:
 
 ```bash
 cd client
 npm install
+cp .env.example .env
 npm run dev -- --port 5174
 ```
 
@@ -266,7 +268,7 @@ Open `http://localhost:5174`.
 
 | Variable | Required | Example | Description |
 |---|:---:|---|---|
-| `MONGO_URI` | ✅ | `mongodb://localhost:27017/mpesa_db` | MongoDB connection string |
+| `DATABASE_URL` | ✅ | `postgresql://postgres:<password>@localhost:5432/payspark` | PostgreSQL connection string; URL-encode special characters in the password |
 | `MPESA_CONSUMER_KEY` | ✅ | | Daraja consumer key |
 | `MPESA_CONSUMER_SECRET` | ✅ | | Daraja consumer secret |
 | `MPESA_PASSKEY` | ✅ | | STK Push passkey |
@@ -452,7 +454,7 @@ Stripe is not included in this repository, but it can sit alongside M-Pesa as a 
        }
 
        if (event.type === 'checkout.session.completed') {
-         // Save to MongoDB and emit a socket event, same pattern as the
+         // Save to PostgreSQL and emit a socket event, same pattern as the
          // M-Pesa callback handler in routes/mpesa.ts.
        }
 

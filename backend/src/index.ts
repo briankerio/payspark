@@ -1,17 +1,17 @@
 import 'dotenv/config';
 import express from 'express';
-import mongoose from 'mongoose';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import http from 'http';
 import { Server } from 'socket.io';
+import { createPaymentsTable } from '@/models/Payments';
 import mpesaRoutes from '@/routes/mpesa';
 
 // Fail fast if the server is misconfigured instead of surfacing cryptic
-// axios/mongoose errors later once a payment is already in flight.
+// axios/database errors later once a payment is already in flight.
 const REQUIRED_ENV_VARS = [
-  'MONGO_URI',
+  'DATABASE_URL',
   'MPESA_CONSUMER_KEY',
   'MPESA_CONSUMER_SECRET',
   'MPESA_PASSKEY',
@@ -92,22 +92,22 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(500).json({ error: 'Internal server error' });
 });
 
-// MongoDB connection
-mongoose
-  .connect(process.env.MONGO_URI!)
-  .then(() => {
-    console.log('MongoDB connected.');
-  })
-  .catch((err: Error) => {
-    console.error('MongoDB connection error:', err);
-  });
-
-// Server listen
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log('=========================================');
-  console.log(`Server running on port ${PORT}`);
-  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-  console.log(`Callback URL: ${process.env.MPESA_CALLBACK_URL}`);
-  console.log('=========================================');
-});
+
+// Accept traffic only once payments can be saved.
+createPaymentsTable()
+  .then(() => {
+    console.log('PostgreSQL connected.');
+    server.listen(PORT, () => {
+      console.log('=========================================');
+      console.log(`Server running on port ${PORT}`);
+      console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+      console.log(`Callback URL: ${process.env.MPESA_CALLBACK_URL}`);
+      console.log('=========================================');
+    });
+  })
+  .catch((err: any) => {
+    console.error('Could not connect to PostgreSQL:', err.message || err.code || err);
+    console.error('Check DATABASE_URL in backend/.env and that the database exists.');
+    process.exit(1);
+  });

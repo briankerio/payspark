@@ -50,6 +50,11 @@ const ViewTransactions = () => {
       try {
         const res = await axios.get(`${API_URL}/transactions`);
         if (!active) return;
+        // A wrong VITE_API_URL can return an HTML page with status 200.
+        if (!Array.isArray(res.data)) {
+          setError('Unexpected response from the server. Check VITE_API_URL in client/.env.');
+          return;
+        }
         setTransactions((current) => mergeTransactions(current, res.data));
         setError(null);
       } catch (err: any) {
