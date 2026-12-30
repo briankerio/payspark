@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react';
 import axios from 'axios';
 import { io } from 'socket.io-client';
 import { Loader2, FileDown, Search, Send } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import Swal from 'sweetalert2';
+import TransactionsSkeleton from '@/components/transactions-skeleton';
 
 interface Transaction {
   _id: string;
@@ -38,6 +36,7 @@ const ViewTransactions = () => {
   const [withdrawPhone, setWithdrawPhone] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
+  const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
 
   const API_URL = import.meta.env.VITE_API_URL;
   // Prefer VITE_SOCKET_URL, else strip the trailing /api from API_URL
@@ -107,7 +106,21 @@ const ViewTransactions = () => {
 
   const totalAmount = filtered.reduce((acc, tx) => acc + tx.Amount, 0);
 
-  const exportToExcel = () => {
+  const runExport = async (type: 'excel' | 'pdf', exportReport: () => Promise<void>) => {
+    setExporting(type);
+    try {
+      await exportReport();
+    } catch (err) {
+      console.error('Export failed:', err);
+      Swal.fire('Export Failed', 'The report could not be created. Please try again.', 'error');
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  // The report libraries are large, so they are only downloaded when needed.
+  const exportToExcel = async () => {
+    const XLSX = await import('xlsx');
     const worksheet = XLSX.utils.json_to_sheet(
       filtered.map((tx) => ({
         Date: new Date(tx.TransactionDate).toLocaleString(),
@@ -155,6 +168,10 @@ const ViewTransactions = () => {
   };
 
   const exportToPDF = async () => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF();
     const logo = await loadImageBase64('/logo.png');
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -241,11 +258,11 @@ const ViewTransactions = () => {
             </span>
           </div>
           <div className="flex gap-2">
-            <button onClick={exportToExcel} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm">
-              <FileDown className="inline mr-1 w-4 h-4" /> Excel
+            <button onClick={() => runExport('excel', exportToExcel)} disabled={loading || exporting !== null} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm disabled:opacity-50">
+              {exporting === 'excel' ? <Loader2 className="inline mr-1 w-4 h-4 animate-spin" /> : <FileDown className="inline mr-1 w-4 h-4" />} Excel
             </button>
-            <button onClick={exportToPDF} className="bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded text-sm">
-              <FileDown className="inline mr-1 w-4 h-4" /> PDF
+            <button onClick={() => runExport('pdf', exportToPDF)} disabled={loading || exporting !== null} className="bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded text-sm disabled:opacity-50">
+              {exporting === 'pdf' ? <Loader2 className="inline mr-1 w-4 h-4 animate-spin" /> : <FileDown className="inline mr-1 w-4 h-4" />} PDF
             </button>
           </div>
         </div>
@@ -264,7 +281,7 @@ const ViewTransactions = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 gap-3">
           <div className="text-right">
             <span className="inline-block bg-green-50 border border-green-200 text-green-700 font-semibold text-sm px-4 py-2 rounded-lg shadow-sm">
-              Total Amount: <span className="text-green-900">KES {totalAmount.toLocaleString()}</span>
+              Total Amount: <span className="text-green-900">{loading ? '...' : `KES ${totalAmount.toLocaleString()}`}</span>
             </span>
           </div>
 
@@ -295,10 +312,7 @@ const ViewTransactions = () => {
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center py-10">
-            <Loader2 className="w-6 h-6 text-green-600 animate-spin mr-2" />
-            <span className="text-green-600">Loading...</span>
-          </div>
+          <TransactionsSkeleton />
         ) : error ? (
           <p className="text-red-500">{error}</p>
         ) : filtered.length === 0 ? (

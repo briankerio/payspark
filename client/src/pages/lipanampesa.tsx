@@ -20,7 +20,7 @@ const PayWithMpesa = () => {
   const socketRef = useRef<Socket | null>(null);
   const pendingTimerRef = useRef<number | null>(null);
   const hardTimeoutRef = useRef<number | null>(null);
-  const [showBubbles, setShowBubbles] = useState(false);
+  const [awaitingPayment, setAwaitingPayment] = useState(false);
   const MySwal = withReactContent(Swal);
 
   const validateInputs = (): boolean => {
@@ -37,6 +37,17 @@ const PayWithMpesa = () => {
 
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
+  };
+
+  const showProgress = (title: string, text: string) => {
+    MySwal.fire({
+      title,
+      text,
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      showConfirmButton: false,
+      didOpen: () => Swal.showLoading(),
+    });
   };
 
   const connectSocket = () => {
@@ -61,7 +72,7 @@ const PayWithMpesa = () => {
   useEffect(() => {
     return () => {
       clearTimers();
-      setShowBubbles(false);
+      setAwaitingPayment(false);
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
@@ -74,37 +85,14 @@ const PayWithMpesa = () => {
     setValidationErrors({});
     if (!validateInputs()) return;
 
-    setShowBubbles(false);
+    setAwaitingPayment(false);
     setLoading(true);
 
     try {
       const formattedPhone = '254' + phone.slice(-9);
       const numericAmount = Number(amount);
 
-      MySwal.fire({
-        title: 'Processing Payment...',
-        text: 'Please wait while we initiate the STK push.',
-        icon: 'info',
-        allowOutsideClick: false,
-        didOpen: () => {
-          // Add bouncing bubbles to the modal
-          const modalContent = document.querySelector('.swal2-html-container');
-          if (modalContent) {
-            const bubblesContainer = document.createElement('div');
-            bubblesContainer.className = 'flex items-center justify-center mt-4';
-            bubblesContainer.innerHTML = `
-              <div class="flex items-end space-x-3">
-                <span class="w-5 h-5 rounded-full bg-green-500 animate-bounce" style="animation-delay: 0ms"></span>
-                <span class="w-5 h-5 rounded-full bg-blue-500 animate-bounce" style="animation-delay: 100ms"></span>
-                <span class="w-5 h-5 rounded-full bg-yellow-500 animate-bounce" style="animation-delay: 200ms"></span>
-                <span class="w-5 h-5 rounded-full bg-red-500 animate-bounce" style="animation-delay: 300ms"></span>
-                <span class="w-5 h-5 rounded-full bg-purple-500 animate-bounce" style="animation-delay: 400ms"></span>
-              </div>
-            `;
-            modalContent.appendChild(bubblesContainer);
-          }
-        }
-      });
+      showProgress('Sending Request', 'Contacting M-Pesa. This only takes a moment.');
 
       const response = await axios.post(`${API_URL}/stkpush`, {
         phone: formattedPhone,
@@ -113,6 +101,9 @@ const PayWithMpesa = () => {
 
       console.log('STK Push Response:', response.data);
       const { CheckoutRequestID } = response.data || {};
+      if (!CheckoutRequestID) throw new Error('M-Pesa did not return a payment reference.');
+
+      showProgress('Check Your Phone', `Enter your M-Pesa PIN to pay KES ${numericAmount}.`);
 
       // Join socket room by CheckoutRequestID to receive real-time updates
       if (CheckoutRequestID) {
@@ -135,7 +126,7 @@ const PayWithMpesa = () => {
 
         // Hard fallback after 3 minutes if no callback received
         hardTimeoutRef.current = window.setTimeout(() => {
-          setShowBubbles(false);
+          setAwaitingPayment(false);
           MySwal.fire({
             title: 'Payment Timeout',
             text: 'We did not receive a response in time. Please try again.',
@@ -146,7 +137,7 @@ const PayWithMpesa = () => {
 
         socket.on('transaction_update', (payload: any) => {
           clearTimers();
-          setShowBubbles(false);
+          setAwaitingPayment(false);
           const status: string = payload?.status || 'failure';
           const desc: string = payload?.resultDesc || 'Payment update received.';
 
@@ -208,7 +199,7 @@ const PayWithMpesa = () => {
 
       setPhone('');
       setAmount('');
-      setShowBubbles(true);
+      setAwaitingPayment(true);
 
     } catch (err: any) {
       console.error('STK Push Error:', err);
@@ -226,7 +217,7 @@ const PayWithMpesa = () => {
         icon: 'error',
         confirmButtonText: 'Try Again'
       });
-      setShowBubbles(false);
+      setAwaitingPayment(false);
     } finally {
       setLoading(false);
     }
@@ -354,15 +345,10 @@ const PayWithMpesa = () => {
           </div>
         </form>
 
-        {showBubbles && (
-          <div className="mt-8 flex items-center justify-center">
-            <div className="flex items-end space-x-3" aria-label="Payment prompt sent, awaiting your confirmation">
-              <span className="w-5 h-5 rounded-full bg-green-500 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <span className="w-5 h-5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '100ms' }} />
-              <span className="w-5 h-5 rounded-full bg-yellow-500 animate-bounce" style={{ animationDelay: '200ms' }} />
-              <span className="w-5 h-5 rounded-full bg-red-500 animate-bounce" style={{ animationDelay: '300ms' }} />
-              <span className="w-5 h-5 rounded-full bg-purple-500 animate-bounce" style={{ animationDelay: '400ms' }} />
-            </div>
+        {awaitingPayment && (
+          <div role="status" className="mt-8 flex items-center justify-center gap-3 rounded-2xl bg-green-50 px-4 py-3 text-sm font-medium text-green-700">
+            <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+            Waiting for your M-Pesa PIN...
           </div>
         )}
       </div>
