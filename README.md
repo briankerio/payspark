@@ -111,7 +111,8 @@ sequenceDiagram
 ```text
 PaySpark/
 ├── esp32/
-│   └── mpesa_stkpush.cpp        # Firmware: keypad, LCD, servo and HTTP polling
+│   ├── esp32.cpp                # Firmware: keypad, LCD, servo and HTTP polling
+│   └── secrets.example.h        # Wi-Fi credentials template
 ├── backend/
 │   ├── src/
 │   │   ├── index.ts             # Server entry point, middleware and Socket.IO
@@ -151,7 +152,9 @@ Press `*` while typing to clear everything and start again. After any result, th
 | `insufficient_funds` | `INSUFFICIENT FUNDS` | Balance too low |
 | `timeout` | `MPESA TIMEOUT` | M-Pesa reported a timeout |
 | `failure` | `PAYMENT FAILED` | Any other M-Pesa error |
-| *(no result)* | `TIMED OUT Try Again` | Nothing arrived within 90 seconds |
+| *(no result)* | `Still checking` | Nothing arrived within 90 seconds; see below |
+
+After 90 seconds the keypad is freed, but the terminal keeps checking the payment in the background for about 10 minutes and opens the gate if it is confirmed. Unfinished payments are saved to flash, so they survive a restart.
 
 ---
 
@@ -222,7 +225,7 @@ If a required variable is missing, the server names it and exits.
 
 ### 2. ESP32 Firmware
 
-1. Open [`esp32/mpesa_stkpush.cpp`](esp32/mpesa_stkpush.cpp) in PlatformIO, or rename it to `.ino` for the Arduino IDE.
+1. Open [`esp32/esp32.cpp`](esp32/esp32.cpp) in PlatformIO, or rename it to `.ino` for the Arduino IDE.
 2. Install these libraries:
 
    | Library | Author |
@@ -232,17 +235,15 @@ If a required variable is missing, the server names it and exits.
    | **ArduinoJson** (v6.x) | Benoit Blanchon |
    | **ESP32Servo** | Kevin Harrington, John K. Bennett |
 
-3. Set your Wi-Fi details and the backend's local IP address:
+3. Copy `esp32/secrets.example.h` to `esp32/secrets.h` and enter your Wi-Fi details. Git ignores `secrets.h`.
+4. Set the backend's local IP address in `esp32.cpp`:
 
    ```cpp
-   const char* ssid = "YOUR_WIFI_SSID";
-   const char* password = "YOUR_WIFI_PASSWORD";
-
    const char* api_stkpush = "http://192.168.1.148:5000/api/stkpush";
    const char* api_status_base = "http://192.168.1.148:5000/api/stkpush/status/";
    ```
 
-4. Compile and upload. The LCD shows `Enter Phone` when the terminal is ready.
+5. Compile and upload. The LCD shows `Enter Phone` when the terminal is ready.
 
 > [!TIP]
 > If the LCD lights up but shows no text, check its I2C address. The firmware uses `0x27`; some modules use `0x3F`.
@@ -291,7 +292,7 @@ Open `http://localhost:5174`.
 | `VITE_API_URL` | ✅ | Backend URL, including `/api` |
 | `VITE_SOCKET_URL` | | Socket.IO URL; defaults to `VITE_API_URL` without `/api` |
 
-### Firmware (`esp32/mpesa_stkpush.cpp`)
+### Firmware (`esp32/esp32.cpp`)
 
 | Constant | Default | Description |
 |---|---|---|
@@ -299,7 +300,8 @@ Open `http://localhost:5174`.
 | `SERVO_OPEN_ANGLE` | `90` | Unlocked position, in degrees |
 | `GATE_OPEN_DURATION_MS` | `5000` | How long the gate stays unlocked |
 | `POLL_INTERVAL_MS` | `3000` | Time between status checks |
-| `PAYMENT_TIMEOUT_MS` | `90000` | How long to wait for a result |
+| `PAYMENT_TIMEOUT_MS` | `90000` | How long the customer waits before the keypad is freed |
+| `LATE_CHECK_LIMIT_MS` | `600000` | How long to keep checking in the background |
 
 ---
 
