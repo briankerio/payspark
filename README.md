@@ -269,15 +269,15 @@ Open `http://localhost:5174`.
 
 | Variable | Required | Example | Description |
 |---|:---:|---|---|
-| `DATABASE_URL` | ✅ | `postgresql://postgres:<password>@localhost:5432/payspark` | PostgreSQL connection string; URL-encode special characters in the password |
-| `MPESA_CONSUMER_KEY` | ✅ | | Daraja consumer key |
-| `MPESA_CONSUMER_SECRET` | ✅ | | Daraja consumer secret |
-| `MPESA_PASSKEY` | ✅ | | STK Push passkey |
-| `MPESA_SHORTCODE` | ✅ | `174379` | Business short code |
-| `MPESA_CALLBACK_URL` | ✅ | `https://<your-domain>/api/stkpush/callback` | Public HTTPS callback URL |
-| `MPESA_BASE_URL` | ✅ | `https://sandbox.safaricom.co.ke` | Daraja environment |
-| `TILL_NO` | ✅ * | `174379` | Number that receives the payment |
-| `MPESA_TRANSACTIONTYPE` | ✅ * | `CustomerPayBillOnline` | Daraja transaction type |
+| `DATABASE_URL` | Yes | `postgresql://postgres:<password>@localhost:5432/payspark` | PostgreSQL connection string; URL-encode special characters in the password |
+| `MPESA_CONSUMER_KEY` | Yes | | Daraja consumer key |
+| `MPESA_CONSUMER_SECRET` | Yes | | Daraja consumer secret |
+| `MPESA_PASSKEY` | Yes | | STK Push passkey |
+| `MPESA_SHORTCODE` | Yes | `174379` | Business short code |
+| `MPESA_CALLBACK_URL` | Yes | `https://<your-domain>/api/stkpush/callback` | Public HTTPS callback URL |
+| `MPESA_BASE_URL` | Yes | `https://sandbox.safaricom.co.ke` | Daraja environment |
+| `TILL_NO` | Yes * | `174379` | Number that receives the payment |
+| `MPESA_TRANSACTIONTYPE` | Yes * | `CustomerPayBillOnline` | Daraja transaction type |
 | `REDIS_URL` | | `redis://localhost:6379` | Redis connection string; leave empty to run without a cache |
 | `PORT` | | `5000` | Server port |
 | `NODE_ENV` | | `development` | Callback bodies are logged unless this is `production` |
@@ -289,7 +289,7 @@ Open `http://localhost:5174`.
 
 | Variable | Required | Description |
 |---|:---:|---|
-| `VITE_API_URL` | ✅ | Backend URL, including `/api` |
+| `VITE_API_URL` | Yes | Backend URL, including `/api` |
 | `VITE_SOCKET_URL` | | Socket.IO URL; defaults to `VITE_API_URL` without `/api` |
 
 ### Firmware (`esp32/esp32.cpp`)
